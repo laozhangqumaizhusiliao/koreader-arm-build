@@ -58,6 +58,23 @@ jobs:
           echo "--- built artifacts ---"
           ls -lh koreader-android-arm-*.apk
 
+      - name: Sign APK
+        run: |
+          set -e
+          APK=$(ls koreader/koreader-android-arm-*.apk | head -n 1)
+          SDK=koreader/base/toolchain/android-sdk-linux
+          APKSIGNER=$(ls "$SDK"/build-tools/*/apksigner | head -n 1)
+          if [ ! -f "$HOME/.android/debug.keystore" ]; then
+            mkdir -p "$HOME/.android"
+            keytool -genkeypair -v -keystore "$HOME/.android/debug.keystore" \
+              -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass android -keypass android -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          "$APKSIGNER" sign --ks "$HOME/.android/debug.keystore" \
+            --ks-key-alias androiddebugkey --ks-pass pass:android --key-pass pass:android \
+            --v1-signing-enabled true --v2-signing-enabled true "$APK"
+          "$APKSIGNER" verify --verbose "$APK"
+
       - name: Verify ABI
         run: |
           APK=$(ls koreader/koreader-android-arm-*.apk | head -n 1)
