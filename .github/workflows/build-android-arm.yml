@@ -1,0 +1,74 @@
+name: Build KOReader Fast-Opening (32-bit ARM)
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: KOReader v2026.07.2 + Fast-Opening -> armeabi-v7a
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      PATCH_BASE: https://raw.githubusercontent.com/jopidovba-a11y/Koreader-Fast-Opening/main
+      BASE_SHA: 6e4bc81af4e04f78d81677a323a780a71b29702a
+      CRENGINE_SHA: b32a88ffbbf505cf2ea5208c1a49002d70d3609f
+
+    steps:
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            autoconf automake build-essential ca-certificates cmake \
+            gettext git libtool libtool-bin meson nasm ninja-build \
+            patch pkg-config unzip wget p7zip-full openjdk-17-jdk-headless \
+            python3 python3-pip
+          python3 -m pip install --break-system-packages "ninja>=1.13.2" "meson>=1.8.3"
+
+      - name: Checkout exact KOReader v2026.07.2 baseline
+        run: |
+          git clone https://github.com/koreader/koreader.git koreader
+          cd koreader
+          git checkout v2026.07.2
+          ./kodev fetch-thirdparty
+          echo "--- verify submodule baselines ---"
+          echo "koreader: $(git rev-parse HEAD)"
+          echo "base:     $(git -C base rev-parse HEAD)"
+          echo "crengine: $(git -C base/thirdparty/kpvcrlib/crengine rev-parse HEAD)"
+          test "$(git -C base rev-parse HEAD)" = "$BASE_SHA"
+          test "$(git -C base/thirdparty/kpvcrlib/crengine rev-parse HEAD)" = "$CRENGINE_SHA"
+
+      - name: Download and apply Fast-Opening patches
+        run: |
+          curl -fsSL "$PATCH_BASE/fast-book-opening-20261203-152907-crengine.patch" -o "$RUNNER_TEMP/crengine.patch"
+          curl -fsSL "$PATCH_BASE/fast-book-opening-20261203-152907-base.patch"     -o "$RUNNER_TEMP/base.patch"
+          curl -fsSL "$PATCH_BASE/fast-book-opening-20261203-152907-koreader.patch" -o "$RUNNER_TEMP/koreader.patch"
+          (cd koreader/base/thirdparty/kpvcrlib/crengine && patch -p1 < "$RUNNER_TEMP/crengine.patch")
+          (cd koreader/base                               && patch -p1 < "$RUNNER_TEMP/base.patch")
+          (cd koreader                                    && patch -p1 < "$RUNNER_TEMP/koreader.patch")
+
+      - name: Build 32-bit Android APK (armeabi-v7a)
+        run: |
+          unset ANDROID_HOME ANDROID_SDK_ROOT ANDROID_NDK_HOME ANDROID_NDK_ROOT
+          cd koreader
+          ./kodev release -i android-arm
+          echo "--- built artifacts ---"
+          ls -lh koreader-android-arm-*.apk
+
+      - name: Verify ABI
+        run: |
+          APK=$(ls koreader/koreader-android-arm-*.apk | head -n 1)
+          echo "APK=$APK"
+          unzip -l "$APK" | grep 'lib/armeabi-v7a/' | head -10 || true
+          unzip -l "$APK" | grep -q 'lib/armeabi-v7a/' || { echo "ERROR: armeabi-v7a not found"; exit 1; }
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: koreader-fast-opening-android-arm
+          path: koreader/koreader-android-arm-*.apk
+          retention-days: 30
+          if-no-files-found: error
